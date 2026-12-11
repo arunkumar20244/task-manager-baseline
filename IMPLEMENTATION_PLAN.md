@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   title       TEXT     NOT NULL,
   description TEXT,
   status      TEXT     DEFAULT 'pending',
-  created_at  DATETIME DELAULTCURRENT_TIMESTAMP
+  created_at  DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 ```
 
@@ -95,7 +95,7 @@ SQLite (tasks.db): id, title, description, status, priority, due_date, created_a
 ```sql
 CREATE TABLE IF NOT EXISTS tasks (
   id          INTEGER  PRIMARY KEY AUTOINCREMENT,
-  title       TEXT     NOT NUNL,
+  title       TEXT     NOT NULL,
   description TEXT,
   status      TEXT     DEFAULT 'pending' CHECK(status IN ('pending','completed')),
   priority    TEXT     DEFAULT 'Medium' CHECK(priority IN ('Low','Medium','High','Critical')),
@@ -106,12 +106,27 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 ### 4.2 Migration Strategy
 
+Migrations MUST be idempotent (restarts must not crash). SQLite has no
+`ADD COLUMN IF NOT EXISTS`, so check `PRAGMA table_info(tasks)` first and only
+`ALTER TABLE` when the column is absent. Because these callbacks are async,
+the steps are chained: columns first, then indexes. Errors are logged, not thrown.
+Note: SQLite cannot add a CHECK constraint via ALTER, so on upgraded databases
+priority/status validation is enforced in the API layer.
+
 ```js
-db.run("ALTER TABLE tasks ADD COLUMN priority TEXT DEFAULT 'Medium'");
-db.run("ALTER TABLE tasks ADD COLUMN due_date DATE");
-db.run("CREATE INDEX IF NOT EXISTS idx_tasks_status   ON tasks(status)");
-db.run("CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority)");
-db.run("CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date)");
+function addColumnIfMissing(column, ddl, cb) {
+  db.all('PRAGMA table_info(tasks)', (err, cols) => {
+    if (err) return cb(err);
+    if (cols.some(c => c.name === column)) return cb();
+    db.run(`ALTER TABLE tasks ADD COLUMN ${ddl}`, cb);
+  });
+}
+addColumnIfMissing('priority', "priority TEXT DEFAULT 'Medium'", () =>
+  addColumnIfMissing('due_date', 'due_date DATE', () => {
+    db.run('CREATE INDEX IF NOT EXISTS idx_tasks_status   ON tasks(status)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_tasks_priority ON tasks(priority)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date)');
+  }));
 ```
 
 ---
@@ -128,6 +143,13 @@ New query parameters:
 - sort: string - priority, due_date, created_at
 - order: string - asc or desc (default: desc)
 
+Security: `sort` and `order` are interpolated into ORDER BY and cannot be bound
+as parameters, so they MUST be checked against a fixed allowlist (map each
+allowed `sort` key to a hard-coded SQL expression; `order` is asc|desc only).
+Anything else returns 400 - never concatenate raw query values. `search`,
+`status` and `priority` use bound parameters; LIKE wildcards (% _ \) in search
+are escaped. Invalid status/priority filter values return 400.
+
 Example: GET /api/tasks?search=project&status=pending&sort=due_date&order=asc
 
 Response 200:
@@ -141,20 +163,44 @@ Request Body:
 Validations:
 - title: required, non-empty string
 - priority: optional; Low | Medium | High | Critical; defaults to Medium
-- due_date: optional; YYYY-MM-DD format; must NOT be in the past
+- due_date: optional; YYYY-MM-DD format and a real calendar date; must NOT be in the past (compared to the server's local date). null/empty = no due date
 
 Error 400: {"error": "Invalid priority value"}
 Error 400: {"error": "Due date cannot be in the past"}
+Error 400: {"error": "Invalid due date format (expected YYYY-MM-DD)"}
+Success: 201 with the created task row.
 
 ### 5.3 PATCH /api/tasks/:id - Enhanced
 
 Request Body: {"status":"completed","priority":"Critical","due_date":"2026-12-30"}
+
+Semantics (partial update, KAN-88):
+- Patchable fields: status (pending|completed), priority (Low|Medium|High|Critical), due_date (YYYY-MM-DD, not in the past, or null to clear). Only the fields present are updated.
+- 200: the full updated task row.
+- 400: invalid status / priority / due_date (same messages as POST), or a body with no patchable fields ({"error": "No valid fields to update"}).
+- 404: {"error": "Task not found"}
+
+### 5.3a DELETE /api/tasks/:id - Existing (documented)
+
+- 204 No Content on success; 404 {"error": "Task not found"} if the id does not exist.
+- Authentication/authorization: the application has no auth layer and is a single-user app; this is an explicit out-of-scope item. Do not expose the service publicly without adding one.
 
 ### 5.4 GET /api/tasks/export - NEW
 
 Query Params: format (csv|json), status, search
 CSV response: Content-Type: text/csv, Content-Disposition: attachment; filename="tasks.csv"
 JSON response: array of all task objects
+
+Route ordering: `/api/tasks/export` and `/api/tasks/stats` MUST be registered
+before any `/api/tasks/:id` route, otherwise Express treats "export"/"stats" as
+an id (KAN-102, KAN-108). Invalid `format`, `status` or `priority` returns 400.
+
+CSV escaping (KAN-105): columns are id,title,description,status,priority,due_date,created_at.
+Cells containing a comma, double quote or newline are wrapped in double quotes
+with embedded quotes doubled. To prevent spreadsheet formula injection, any cell
+starting with `=`, `+`, `-`, `@`, tab or CR is prefixed with a single quote.
+JSON export is served as application/json (not HTML), so no escaping is needed
+server-side; the UI must always render values with escapeHtml / textContent.
 
 ### 5.5 GET /api/tasks/stats - NEW
 
@@ -289,7 +335,7 @@ API Contract Tests (tests/api/):
 
 - tasks.api.test.js - POST with new fields, GET with query params
 - export.api.test.js - /export CSV headers, /export JSON body
-- stats.api.test.js - /stats totals accuracy after CRUD toperations
+- stats.api.test.js - /stats totals accuracy after CRUD operations
 
 ---
 
@@ -303,6 +349,8 @@ A story is Done when ALL of the following are true:
 - [ ] All E2E tests pass
 - [ ] No new ESLint errors
 - [ ] API responses match the contracts defined in Section 5
+- [ ] sort/order validated against an allowlist; all other inputs use bound parameters
+- [ ] CSV export escapes quotes/commas/newlines and neutralizes formula-injection prefixes
 - [ ] PR reviewed and approved by at least 1 team member
 - [ ] Jira sub-task moved to Done
 - [ ] Confluence implementation plan updated if scope changes

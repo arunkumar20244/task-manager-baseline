@@ -4,7 +4,8 @@
   "description": "Baseline Task Manager full-stack application for CodeMie SDLC Capstone",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "build": "node scripts/build.js"
   },
   "dependencies": {
     "express": "^4.19.2",

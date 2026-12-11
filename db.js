@@ -1,8 +1,28 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
-const dbPath = path.resolve(__dirname, 'tasks.db');
+const dbPath = process.env.DB_PATH || path.resolve(__dirname, 'tasks.db');
 const db = new sqlite3.Database(dbPath);
+
+// SQLite rejects ADD COLUMN with a non-constant default (e.g. CURRENT_TIMESTAMP),
+// so updated_at is added without a default and backfilled from created_at.
+const NEW_COLUMNS = [
+  { name: 'priority', ddl: "ALTER TABLE tasks ADD COLUMN priority TEXT DEFAULT 'medium'" },
+  { name: 'due_date', ddl: 'ALTER TABLE tasks ADD COLUMN due_date DATE DEFAULT NULL' },
+  { name: 'updated_at', ddl: 'ALTER TABLE tasks ADD COLUMN updated_at DATETIME' },
+];
+
+function seed() {
+  db.get('SELECT COUNT(*) AS count FROM tasks', (err, row) => {
+    if (err || row.count !== 0) return;
+    const stmt = db.prepare(
+      'INSERT INTO tasks (title, description, status, priority, updated_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)'
+    );
+    stmt.run('Set up project repository', 'Initialize baseline full-stack code in Git', 'completed', 'medium');
+    stmt.run('Review backlog items', 'Identify missing features for Sprint 1', 'pending', 'medium');
+    stmt.finalize();
+  });
+}
 
 db.serialize(() => {
   db.run(`
@@ -11,17 +31,27 @@ db.serialize(() => {
       title TEXT NOT NULL,
       description TEXT,
       status TEXT DEFAULT 'pending',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      priority TEXT DEFAULT 'medium',
+      due_date DATE DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )
   `);
 
-  db.get('SELECT COUNT(*) AS count FROM tasks', (err, row) => {
-    if (!err && row.count === 0) {
-      const stmt = db.prepare('INSERT INTO tasks (title, description, status) VALUES (?, ?, ?)');
-      stmt.run('Set up project repository', 'Initialize baseline full-stack code in Git', 'completed');
-      stmt.run('Review backlog items', 'Identify missing features for Sprint 1', 'pending');
-      stmt.finalize();
-    }
+  // Migration for databases created with the v1 (5-column) schema.
+  db.all('PRAGMA table_info(tasks)', [], (err, cols) => {
+    if (err) return console.error('Migration check failed:', err.message);
+    const existing = cols.map((c) => c.name);
+    db.serialize(() => {
+      NEW_COLUMNS.forEach(({ name, ddl }) => {
+        if (!existing.includes(name)) {
+          db.run(ddl, (e) => e && console.error(`Migration failed for ${name}:`, e.message));
+        }
+      });
+      db.run('UPDATE tasks SET updated_at = created_at WHERE updated_at IS NULL');
+      db.run("UPDATE tasks SET priority = 'medium' WHERE priority IS NULL");
+      seed();
+    });
   });
 });
 

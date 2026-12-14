@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 test.use({
-  baseURL: process.env.BASE_URL || 'http://localhost:3000',
+  baseURL: process.env.BASE_URL || `http://localhost:${process.env.E2E_PORT || '3100'}`,
 });
 
 test.describe('[KAN-74] Task Export (CSV) & Productivity Analytics', () => {

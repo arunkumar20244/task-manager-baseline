@@ -4,10 +4,16 @@
   "description": "Baseline Task Manager full-stack application for CodeMie SDLC Capstone",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test \"tests/api/*.test.js\"",
+    "test:e2e": "playwright test",
+    "build": "node scripts/build.js"
   },
   "dependencies": {
     "express": "^4.19.2",
     "sqlite3": "^5.1.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }

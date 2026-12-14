@@ -97,14 +97,14 @@ test.describe('[KAN-75] Task Filtering, Search & Status Views', () => {
   // ---------------------------------
   // SC-13: Clear Filters
   // ---------------------------------
-  test('[SC-13] Clear Filters restores full task list', async ({ page }) => {
+  test('[SC-13a] Clear Filters restores full task list', async ({ page }) => {
     await page.fill('#search-input', 'abc');
     await page.waitForTimeout(400);
     const filteredCount = await page.locator('.task').count();
     await page.click('#clear-filters');
     await page.waitForTimeout(400);
     const allCount = await page.locator('.task').count();
-    expect(allCount).toBeGreaterThanOrEqualTo(filteredCount);
+    expect(allCount).toBeGreaterThanOrEqual(filteredCount);
   });
 
   // ---------------------------------

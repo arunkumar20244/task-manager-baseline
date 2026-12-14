@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test';
 
-closure.test.use({
+test.use({
   baseURL: process.env.BASE_URL || 'http://localhost:3000',
 });
 
-closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
+test.describe('[KAN-73] Due Dates & Priority Management', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -13,7 +13,7 @@ closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
   // ---------------------------------
   // Scenario 1: Create task with priority and due date
   // ---------------------------------
-  test('SC-01] Create task with High priority and future due date', async ({ page }) => {
+  test('[SC-01] Create task with High priority and future due date', async ({ page }) => {
     const futureDate = new Date();
     futureDate.setDate(futureDate.getDate() + 14);
     const dueStr = futureDate.toISOString().slice(0, 10);
@@ -24,7 +24,7 @@ closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
     await page.click('button[type="submit"]');
 
     await expect(page.locator('.task').first()).toBeVisible();
-    const badge = page.locator('.badge-badge-high, .badge-high').first();
+    const badge = page.locator('.badge-high').first();
     await expect(badge).toBeVisible();
     await expect(page.locator('.task').first()).toContainText('High Priority Task');
   });
@@ -38,6 +38,7 @@ closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
       await page.fill('#title', `Task ${p}`);
       await page.selectOption('#priority', p);
       await page.click('button[type="submit"]');
+      await expect(page.locator('.task', { hasText: `Task ${p}` })).toBeVisible();
     }
     await expect(page.locator('.badge-critical').first()).toBeVisible();
     await expect(page.locator('.badge-high').first()).toBeVisible();
@@ -61,7 +62,11 @@ closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
   // ---------------------------------
   // Scenario 4: Sort by Priority High to Low
   // ---------------------------------
-  test('[SC-04] Section sort by Priority High to Low orders tasks', async ({ page }) => {
+  test('[SC-04] Sort by Priority High to Low orders tasks', async ({ page, request }) => {
+    for (const priority of ['low', 'critical', 'medium', 'high']) {
+      await request.post('/api/tasks', { data: { title: `Sort ${priority}`, priority } });
+    }
+    await page.reload();
     await page.selectOption('#sort-select', 'priority|DESC');
     await page.waitForTimeout(600);
     const badges = await page.locator('.task .badge').allTextContents();
@@ -72,7 +77,7 @@ closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
     for (const b of badges) {
       const i = order.indexOf(b.toLowerCase().trim());
       if (i !== -1) {
-        expect(i).toBeGreaterThanOrEqualTo(lastIndex);
+        expect(i).toBeGreaterThanOrEqual(lastIndex);
         lastIndex = i;
       }
     }
@@ -94,7 +99,7 @@ closure.test.describe('[KAN-73] Due Dates & Priority Management', () => {
   // Scenario 6: Sort by Due Date soonest
   // ---------------------------------
   test('[SC-06] Sort by Due Date Soonest places earliest task first', async ({ page }) => {
-    await page.selectOption('#sort-select', 'due_date|ASC's);
+    await page.selectOption('#sort-select', 'due_date|ASC');
     await page.waitForTimeout(600);
     const dates = await page.locator('.meta').allTextContents();
     expect(dates.length).toBeGreaterThan(0);

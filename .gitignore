@@ -3,3 +3,5 @@ tasks.db
 dist/
 
 .codemie/
+test-results/
+playwright-report/

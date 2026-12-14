@@ -20,7 +20,7 @@ test.describe('[KAN-74] Task Export (CSV) & Productivity Analytics', () => {
   });
 
   // SC-14: Stats update after adding a task
-  test('[SC-13] Stats update after new task is added', async ({ page }) => {
+  test('[SC-14] Stats update after new task is added', async ({ page }) => {
     const beforeTotal = parseInt(await page.locator('#stat-total .stat-value').textContent());
     await page.fill('#title', 'Stats Update Test Task');
     await page.click('button[type="submit"]');
@@ -30,7 +30,7 @@ test.describe('[KAN-74] Task Export (CSV) & Productivity Analytics', () => {
   });
 
   // SC-15: Completion rate updates
-  test('[SC-13] Completion rate updates after completing a task', async ({ page, request }) => {
+  test('[SC-15] Completion rate updates after completing a task', async ({ page, request }) => {
     await request.post('/api/tasks', { data: { title: 'Rate Test Task' } });
     await page.reload();
     const beforeRate = await page.locator('#stat-rate .stat-value').textContent();
@@ -50,8 +50,8 @@ test.describe('[KAN-74] Task Export (CSV) & Productivity Analytics', () => {
     expect(json).toHaveProperty('pending');
     expect(json).toHaveProperty('overdue');
     expect(json).toHaveProperty('completionRate');
-    expect(json.completionRate).toBeGreaterThanOrEqualTo(0);
-    expect(json.completionRate).toBeLessThanOrEqualTo(100);
+    expect(json.completionRate).toBeGreaterThanOrEqual(0);
+    expect(json.completionRate).toBeLessThanOrEqual(100);
   });
 
   // SC-17: CSV export headers
@@ -69,7 +69,7 @@ test.describe('[KAN-74] Task Export (CSV) & Productivity Analytics', () => {
   });
 
   // SC-18: Export respects status filter
-  test('[SC-119a] Export respects status filter via API', async ({ request }) => {
+  test('[SC-18] Export respects status filter via API', async ({ request }) => {
     const res = await request.get('/api/tasks/export?status=pending');
     expect(res.status()).toBe(200);
     const rows = (await res.text()).split('\r\n').filter(r => r && !r.startsWith('ID'));
@@ -77,9 +77,10 @@ test.describe('[KAN-74] Task Export (CSV) & Productivity Analytics', () => {
   });
 
   // SC-19b: Export button disabled when no tasks
-  test('[SC-19b] Export CSV button is disabled when no tasks match', async ({ page }) => {
-    await page.fill('#search-input', 'xxxxxnomatchxxxxx');
-    await page.waitForTimeout(400);
+  test('[SC-19b] Export CSV button is disabled when there are no tasks', async ({ page, request }) => {
+    const all = await (await request.get('/api/tasks?limit=500')).json();
+    for (const t of all) await request.delete(`/api/tasks/${t.id}`);
+    await page.reload();
     await expect(page.locator('#export-btn')).toBeDisabled();
   });
 

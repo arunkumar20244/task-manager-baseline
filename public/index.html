@@ -42,6 +42,7 @@
     .meta { font-size: .8rem; color: #64748b; margin-top: 4px; }
     .overdue { color: #dc2626; font-weight: 600; } .today { color: #ea580c; font-weight: 600; } .future { color: #64748b; }
     .empty { text-align: center; padding: 32px; color: #64748b; }
+      .error-banner { background: #fee2e2; color: #991b1b; padding: 12px; border-radius: 6px; margin-bottom: 12px; }
   </style>
 </head>
 <body>
@@ -110,6 +111,21 @@
     let editingId = null;
     let debounce;
 
+    // SECURITY: escapeHtml() MUST wrap every server-supplied value used in innerHTML.
+    const SAFE_PRIORITIES = ['low', 'medium', 'high', 'critical'];
+    const safePriority = (p) => (SAFE_PRIORITIES.includes(p) ? p : 'medium');
+
+    function showError(msg) {
+      const old = document.querySelector('.error-banner');
+      if (old) old.remove();
+      const el = document.createElement('div');
+      el.className = 'error-banner';
+      el.setAttribute('role', 'alert');
+      el.textContent = msg;
+      document.body.prepend(el);
+      setTimeout(() => el.remove(), 5000);
+    }
+
     function escapeHtml(str) {
       return String(str == null ? '' : str).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     }
@@ -159,7 +175,7 @@
       }
       const done = t.status === 'completed';
       return '<div class="task ' + (done ? 'completed' : '') + '">' +
-        '<div><div class="title"><span class="badge badge-' + escapeHtml(t.priority) + '">' + escapeHtml(t.priority) + '</span>' +
+        '<div><div class="title"><span class="badge badge-' + safePriority(t.priority) + '">' + escapeHtml(safePriority(t.priority)) + '</span>' +
         '<strong>' + escapeHtml(t.title) + '</strong></div>' +
         '<small>' + escapeHtml(t.description) + '</small>' +
         '<div class="meta">' + formatDueDate(t) + ' &middot; ' + escapeHtml(t.status) + '</div></div>' +
@@ -180,11 +196,15 @@
       taskList.innerHTML = tasks.map(renderTask).join('');
     }
 
+    let fetchSeq = 0;
     async function fetchTasks() {
+      const seq = ++fetchSeq;
       try {
         const res = await fetch('/api/tasks?' + buildQueryString());
         if (!res.ok) throw new Error((await res.json()).error || res.statusText);
-        renderTasks(await res.json());
+        const data = await res.json();
+        if (seq !== fetchSeq) return; // a newer request superseded this one
+        renderTasks(data);
       } catch (e) {
         taskList.innerHTML = '<div class="empty">Failed to load tasks: ' + escapeHtml(e.message) + '</div>';
       }
@@ -193,7 +213,9 @@
 
     async function fetchStats() {
       try {
-        const s = await (await fetch('/api/tasks/stats')).json();
+        const res = await fetch('/api/tasks/stats');
+        if (!res.ok) return; // stats are non-critical; leave the panel unchanged
+        const s = await res.json();
         $('stat-total').firstElementChild.textContent = s.total;
         $('stat-pending').firstElementChild.textContent = s.pending;
         $('stat-completed').firstElementChild.textContent = s.completed;
@@ -208,7 +230,7 @@
       if (!res.ok) {
         let msg = res.statusText;
         try { msg = (await res.json()).error || msg; } catch (e) {}
-        alert(msg);
+        showError(msg);
         return false;
       }
       return true;
@@ -253,7 +275,9 @@
 
     $('search-input').addEventListener('input', (e) => {
       clearTimeout(debounce);
-      debounce = setTimeout(() => { state.search = e.target.value.trim(); saveState(); fetchTasks(); }, 300);
+      // Update state immediately (so other controls never clobber typed text); debounce only the fetch.
+      state.search = e.target.value.trim(); saveState();
+      debounce = setTimeout(fetchTasks, 300);
     });
     $('status-filters').addEventListener('click', (e) => {
       const chip = e.target.closest('.filter-chip');

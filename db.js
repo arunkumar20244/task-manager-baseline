@@ -25,6 +25,10 @@ function seed() {
 }
 
 db.serialize(() => {
+  // NOTE: updated_at DEFAULT CURRENT_TIMESTAMP applies only to fresh databases.
+  // For v1 migrations the column is added without a DEFAULT (SQLite rejects non-constant
+  // defaults in ALTER TABLE) and backfilled via UPDATE ... SET updated_at = created_at.
+  // server.js therefore sets updated_at explicitly on every INSERT and UPDATE.
   db.run(`
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -49,8 +53,11 @@ db.serialize(() => {
         }
       });
       db.run('UPDATE tasks SET updated_at = created_at WHERE updated_at IS NULL');
-      db.run("UPDATE tasks SET priority = 'medium' WHERE priority IS NULL");
-      seed();
+      // seed() runs from the last backfill's callback so it only starts after all backfills finish.
+      db.run("UPDATE tasks SET priority = 'medium' WHERE priority IS NULL", (e) => {
+        if (e) console.error('Backfill failed:', e.message);
+        seed();
+      });
     });
   });
 });
